@@ -1,0 +1,14 @@
+## Interface: 16001
+## Title: |cff00ccffWoW Minigames|r
+## Notes: Play party minigames (UNO for up to 5 players) with party members who also have the addon.
+## Author: WowMinigames
+## Version: 1.0.0
+## SavedVariables: WowMinigamesDB
+
+Core\Init.lua
+Core\Comm.lua
+Core\Lobby.lua
+Core\UI.lua
+Games\Uno\UnoRules.lua
+Games\Uno\UnoEngine.lua
+Games\Uno\UnoUI.lua
