@@ -41,11 +41,20 @@ function Comm:RegisterHandler(msgType, callback)
 end
 
 local function SendRaw(payload, channel, target)
+    local res
     if C_ChatInfo and C_ChatInfo.SendAddonMessage then
-        C_ChatInfo.SendAddonMessage(ns.PREFIX, payload, channel, target)
+        res = C_ChatInfo.SendAddonMessage(ns.PREFIX, payload, channel, target)
     elseif SendAddonMessage then
-        SendAddonMessage(ns.PREFIX, payload, channel, target)
+        res = SendAddonMessage(ns.PREFIX, payload, channel, target)
     end
+    if ns.debugMode then
+        ns:Print(string.format("[TX %s -> %s] res=%s %s", tostring(channel), tostring(target or "ALL"), tostring(res), tostring(payload)))
+    end
+    -- Modern WoW returns Enum.SendAddonMessageResult (0 = Success); legacy returns boolean true
+    if res == false or (type(res) == "number" and res ~= 0) then
+        return false, res
+    end
+    return true, res
 end
 
 function Comm:Dispatch(sender, fullMsg, channel)
@@ -60,6 +69,9 @@ function Comm:Dispatch(sender, fullMsg, channel)
     end
 
     local fn = handlers[msgType]
+    if ns.debugMode then
+        ns:Print(string.format("[RX %s from %s] %s", tostring(channel), tostring(sender), tostring(fullMsg)))
+    end
     if fn then
         local normSender = ns:NormalizeName(sender)
         fn(normSender, body, channel)
@@ -118,20 +130,24 @@ end
 
 function Comm:SendFramed(fullMsg, channel, target)
     if #fullMsg <= MAX_CHUNK_SIZE then
-        SendRaw("M|" .. fullMsg, channel, target)
-        return
+        return SendRaw("M|" .. fullMsg, channel, target)
     end
 
     nextMsgId = (nextMsgId + 1) % 100000
     local msgId = tostring(nextMsgId)
     local total = math.ceil(#fullMsg / MAX_CHUNK_SIZE)
+    local allOk = true
     for i = 1, total do
         local startPos = (i - 1) * MAX_CHUNK_SIZE + 1
         local endPos = math.min(i * MAX_CHUNK_SIZE, #fullMsg)
         local part = string.sub(fullMsg, startPos, endPos)
         local packet = "C|" .. msgId .. "|" .. i .. "|" .. total .. "|" .. part
-        SendRaw(packet, channel, target)
+        local ok = SendRaw(packet, channel, target)
+        if not ok then
+            allOk = false
+        end
     end
+    return allOk
 end
 
 function Comm:SendGroup(msgType, body)
@@ -145,8 +161,7 @@ function Comm:SendGroup(msgType, body)
         end)
         return false
     end
-    self:SendFramed(fullMsg, channel, nil)
-    return true
+    return self:SendFramed(fullMsg, channel, nil)
 end
 
 function Comm:SendWhisper(target, msgType, body)
@@ -156,12 +171,11 @@ function Comm:SendWhisper(target, msgType, body)
     end
     local fullMsg = body and body ~= "" and (msgType .. "|" .. body) or msgType
     local me = ns:GetPlayerFullName()
-    if normTarget == me then
+    if ns:SamePlayer(normTarget, me) then
         C_Timer.After(0, function()
             Comm:Dispatch(me, fullMsg, "WHISPER")
         end)
         return true
     end
-    self:SendFramed(fullMsg, "WHISPER", normTarget)
-    return true
+    return self:SendFramed(fullMsg, "WHISPER", normTarget)
 end

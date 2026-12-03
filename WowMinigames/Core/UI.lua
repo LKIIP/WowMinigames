@@ -429,7 +429,7 @@ function UI:RefreshHub()
     -- Discovered party members
     local discLines = {}
     for _, member in ipairs(ns:GetPartyMembers()) do
-        local ver = ns.Lobby.discovered[member]
+        local ver = ns.Lobby.discovered[ns:NameKey(member)]
         if ver then
             table.insert(discLines, "|cff55ff55•|r " .. ns:ShortName(member) .. " |cff888888(v" .. ver .. ")|r")
         else
@@ -533,6 +533,9 @@ function UI:Init()
         elseif msg == "scan" then
             ns.Lobby:ScanParty()
             ns:Print("Scanning party for WoW Minigames...")
+        elseif msg == "debug" then
+            ns.debugMode = not ns.debugMode
+            ns:Print("Debug mode: " .. (ns.debugMode and "|cff55ff55ON|r" or "|cffff5555OFF|r") .. " (Me: " .. tostring(ns:GetPlayerFullName()) .. ", Channel: " .. tostring(ns:GetGroupChannel()) .. ")")
         else
             UI:ToggleMain()
         end

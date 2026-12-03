@@ -1,6 +1,10 @@
 # Build / distribution archives
 *.zip
 
+# Local test suite (kept local, not pushed to GitHub)
+tests/
+.github/
+
 # OS / Editor junk
 .DS_Store
 Thumbs.db

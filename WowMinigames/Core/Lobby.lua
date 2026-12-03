@@ -28,13 +28,13 @@ function Lobby:NotifyChange()
 end
 
 function Lobby:IsHost()
-    return self.state.host ~= nil and self.state.host == ns:GetPlayerFullName()
+    return self.state.host ~= nil and ns:SamePlayer(self.state.host, ns:GetPlayerFullName())
 end
 
 function Lobby:IsInLobby(player)
     player = player or ns:GetPlayerFullName()
     for _, p in ipairs(self.state.players) do
-        if p == player then
+        if ns:SamePlayer(p, player) then
             return true
         end
     end
@@ -100,7 +100,7 @@ end
 function Lobby:ScanParty()
     local me = ns:GetPlayerFullName()
     self.discovered = {}
-    self.discovered[me] = ns.VERSION
+    self.discovered[ns:NameKey(me)] = ns.VERSION
     if ns:GetGroupChannel() then
         ns.Comm:SendGroup("PING", ns.VERSION)
     end
@@ -119,7 +119,7 @@ function Lobby:CreateLobby(gameId)
     self.state.players = { me }
     self.state.rules = self:LoadDefaultRules(gameId)
     self.state.inGame = false
-    self.discovered[me] = ns.VERSION
+    self.discovered[ns:NameKey(me)] = ns.VERSION
 
     self:BroadcastLobby()
     ns.Comm:SendGroup("PING", ns.VERSION)
@@ -137,7 +137,7 @@ function Lobby:JoinLobby()
         ns:Print("That game is already in progress.")
         return
     end
-    ns.Comm:SendWhisper(self.state.host, "LOBBY_JOIN", ns.VERSION)
+    ns.Comm:SendGroup("LOBBY_JOIN", self.state.host .. "|" .. ns.VERSION)
 end
 
 function Lobby:LeaveLobby()
@@ -148,7 +148,7 @@ function Lobby:LeaveLobby()
         self:DisbandLobby()
         return
     end
-    ns.Comm:SendWhisper(self.state.host, "LOBBY_LEAVE", "")
+    ns.Comm:SendGroup("LOBBY_LEAVE", self.state.host)
     self:ResetLocal()
 end
 
@@ -251,11 +251,11 @@ function Lobby:EndGameToLobby()
 end
 
 function Lobby:Init()
-    -- Discovery
+    -- Discovery (all over PARTY/INSTANCE_CHAT for 100% reliability on WoW Forever)
     ns.Comm:RegisterHandler("PING", function(sender, version)
-        Lobby.discovered[sender] = version or "?"
-        if sender ~= ns:GetPlayerFullName() then
-            ns.Comm:SendWhisper(sender, "PONG", ns.VERSION)
+        Lobby.discovered[ns:NameKey(sender)] = version or "?"
+        if not ns:SamePlayer(sender, ns:GetPlayerFullName()) then
+            ns.Comm:SendGroup("PONG", ns.VERSION)
             if Lobby:IsHost() then
                 Lobby:BroadcastLobby()
             end
@@ -264,7 +264,7 @@ function Lobby:Init()
     end)
 
     ns.Comm:RegisterHandler("PONG", function(sender, version)
-        Lobby.discovered[sender] = version or "?"
+        Lobby.discovered[ns:NameKey(sender)] = version or "?"
         Lobby:NotifyChange()
     end)
 
@@ -272,7 +272,7 @@ function Lobby:Init()
     ns.Comm:RegisterHandler("LOBBY_SYNC", function(sender, body)
         local parts = ns:Split(body, "|")
         local host = ns:NormalizeName(parts[1])
-        if not host or sender ~= host then
+        if not host or not ns:SamePlayer(sender, host) then
             return
         end
         local gameId = parts[2] or "UNO"
@@ -285,25 +285,31 @@ function Lobby:Init()
         Lobby.state.inGame = inGame
         Lobby.state.players = players
         Lobby.state.rules = rules
-        Lobby.discovered[host] = Lobby.discovered[host] or "?"
+        Lobby.discovered[ns:NameKey(host)] = Lobby.discovered[ns:NameKey(host)] or "?"
 
         Lobby:NotifyChange()
     end)
 
-    ns.Comm:RegisterHandler("LOBBY_JOIN", function(sender, version)
+    ns.Comm:RegisterHandler("LOBBY_JOIN", function(sender, body)
         if not Lobby:IsHost() then
             return
         end
-        Lobby.discovered[sender] = version or "?"
+        local parts = ns:Split(body, "|")
+        local targetHost = parts[1]
+        local version = parts[2] or parts[1] or "?"
+        if targetHost and targetHost ~= "" and not ns:SamePlayer(targetHost, ns:GetPlayerFullName()) then
+            return
+        end
+        Lobby.discovered[ns:NameKey(sender)] = version
         if Lobby.state.inGame then
-            ns.Comm:SendWhisper(sender, "LOBBY_ERR", "Game already in progress.")
+            ns.Comm:SendGroup("LOBBY_ERR", sender .. "|Game already in progress.")
             return
         end
         local game = ns:GetGame(Lobby.state.gameId)
         local maxP = (game and game.maxPlayers) or ns.MAX_PLAYERS
         if not Lobby:HasPlayer(sender) then
             if #Lobby.state.players >= maxP then
-                ns.Comm:SendWhisper(sender, "LOBBY_ERR", "Lobby is full (" .. maxP .. "/" .. maxP .. ").")
+                ns.Comm:SendGroup("LOBBY_ERR", sender .. "|Lobby is full (" .. maxP .. "/" .. maxP .. ").")
                 return
             end
             table.insert(Lobby.state.players, sender)
@@ -313,12 +319,15 @@ function Lobby:Init()
         Lobby:NotifyChange()
     end)
 
-    ns.Comm:RegisterHandler("LOBBY_LEAVE", function(sender)
+    ns.Comm:RegisterHandler("LOBBY_LEAVE", function(sender, body)
         if not Lobby:IsHost() then
             return
         end
+        if body and body ~= "" and not ns:SamePlayer(body, ns:GetPlayerFullName()) then
+            return
+        end
         for i = #Lobby.state.players, 1, -1 do
-            if Lobby.state.players[i] == sender then
+            if ns:SamePlayer(Lobby.state.players[i], sender) then
                 table.remove(Lobby.state.players, i)
                 ns:Print(ns:ShortName(sender) .. " left the lobby.")
                 break
@@ -332,21 +341,28 @@ function Lobby:Init()
     end)
 
     ns.Comm:RegisterHandler("LOBBY_CLOSE", function(sender)
-        if Lobby.state.host and sender == Lobby.state.host then
+        if Lobby.state.host and ns:SamePlayer(sender, Lobby.state.host) then
             ns:Print(ns:ShortName(sender) .. " closed the lobby.")
             Lobby:ResetLocal()
         end
     end)
 
-    ns.Comm:RegisterHandler("LOBBY_ERR", function(_, msg)
-        ns:Print("|cffff5555" .. tostring(msg) .. "|r")
+    ns.Comm:RegisterHandler("LOBBY_ERR", function(_, body)
+        local parts = ns:Split(body, "|")
+        if #parts >= 2 then
+            if ns:SamePlayer(parts[1], ns:GetPlayerFullName()) then
+                ns:Print("|cffff5555" .. tostring(parts[2]) .. "|r")
+            end
+        else
+            ns:Print("|cffff5555" .. tostring(body) .. "|r")
+        end
     end)
 
     ns.Comm:RegisterHandler("GAME_START", function(sender, body)
         local parts = ns:Split(body, "|")
         local gameId = parts[1]
         local host = ns:NormalizeName(parts[2])
-        if not host or sender ~= host then
+        if not host or not ns:SamePlayer(sender, host) then
             return
         end
         local players = parts[3] and parts[3] ~= "" and ns:Split(parts[3], ",") or {}
@@ -356,7 +372,7 @@ function Lobby:Init()
         local me = ns:GetPlayerFullName()
         local amPlaying = false
         for _, p in ipairs(players) do
-            if p == me then
+            if ns:SamePlayer(p, me) then
                 amPlaying = true
                 break
             end
@@ -382,7 +398,7 @@ function Lobby:Init()
     end)
 
     ns.Comm:RegisterHandler("GAME_END", function(sender)
-        if Lobby.state.host and sender == Lobby.state.host then
+        if Lobby.state.host and ns:SamePlayer(sender, Lobby.state.host) then
             Lobby.state.inGame = false
             local game = ns:GetGame(Lobby.state.gameId)
             if game and game.OnClose then
@@ -407,14 +423,14 @@ function Lobby:Init()
 
         local currentMembers = {}
         for _, m in ipairs(ns:GetPartyMembers()) do
-            currentMembers[m] = true
+            currentMembers[ns:NameKey(m)] = true
         end
 
         if Lobby:IsHost() then
             local changed = false
             for i = #Lobby.state.players, 1, -1 do
                 local p = Lobby.state.players[i]
-                if not currentMembers[p] then
+                if not currentMembers[ns:NameKey(p)] then
                     table.remove(Lobby.state.players, i)
                     changed = true
                     ns:Print(ns:ShortName(p) .. " left the party and was removed.")
@@ -427,7 +443,7 @@ function Lobby:Init()
                 Lobby:BroadcastLobby()
                 Lobby:NotifyChange()
             end
-        elseif Lobby.state.host and not currentMembers[Lobby.state.host] then
+        elseif Lobby.state.host and not currentMembers[ns:NameKey(Lobby.state.host)] then
             ns:Print("Lobby host left the party.")
             Lobby:ResetLocal()
         end
