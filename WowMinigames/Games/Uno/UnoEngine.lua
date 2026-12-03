@@ -217,7 +217,12 @@ end
 function Uno:HostSendHand(playerName)
     local s = self.hostState
     local hand = s.hands[playerName] or {}
-    ns.Comm:SendWhisper(playerName, "UNO", "HAND|" .. table.concat(hand, ","))
+    local cardsCsv = table.concat(hand, ",")
+    -- Prefer private WHISPER; fall back to target-addressed PARTY packet if WHISPER fails on WoW Forever
+    local ok = ns.Comm:SendWhisper(playerName, "UNO", "HAND|" .. cardsCsv)
+    if not ok then
+        ns.Comm:SendGroup("UNO", "THAND|" .. playerName .. "|" .. cardsCsv)
+    end
 end
 
 function Uno:HostSendAllHands()
@@ -325,11 +330,11 @@ function Uno:HostFindPlayerIndex(playerName)
     local s = self.hostState
     if not s then return nil end
     for i, p in ipairs(s.players) do
-        if p == playerName then
-            return i
+        if ns:SamePlayer(p, playerName) then
+            return i, p
         end
     end
-    return nil
+    return nil, nil
 end
 
 function Uno:HostResolveCardPlay(playerIdx, cardIdx, chosenColor, isJumpIn)
@@ -497,10 +502,11 @@ function Uno:HostHandleAction(sender, subType, args)
         return
     end
 
-    local pIdx = self:HostFindPlayerIndex(sender)
+    local pIdx, canonical = self:HostFindPlayerIndex(sender)
     if not pIdx then
         return
     end
+    sender = canonical
 
     if subType == "UNO" then
         local hand = s.hands[sender]
@@ -752,42 +758,62 @@ end
 function Uno:SendPlay(cardCode, chosenColor)
     if not self.view.active or not self.view.host then return end
     local payload = chosenColor and ("PLAY|" .. cardCode .. "|" .. chosenColor) or ("PLAY|" .. cardCode)
-    ns.Comm:SendWhisper(self.view.host, "UNO", payload)
+    ns.Comm:SendGroup("UNO", payload)
 end
 
 function Uno:SendJumpIn(cardCode)
     if not self.view.active or not self.view.host then return end
-    ns.Comm:SendWhisper(self.view.host, "UNO", "JUMPIN|" .. cardCode)
+    ns.Comm:SendGroup("UNO", "JUMPIN|" .. cardCode)
 end
 
 function Uno:SendDraw()
     if not self.view.active or not self.view.host then return end
-    ns.Comm:SendWhisper(self.view.host, "UNO", "DRAW")
+    ns.Comm:SendGroup("UNO", "DRAW")
 end
 
 function Uno:SendPass()
     if not self.view.active or not self.view.host then return end
-    ns.Comm:SendWhisper(self.view.host, "UNO", "PASS")
+    ns.Comm:SendGroup("UNO", "PASS")
 end
 
 function Uno:SendUno()
     if not self.view.active or not self.view.host then return end
-    ns.Comm:SendWhisper(self.view.host, "UNO", "UNO")
+    ns.Comm:SendGroup("UNO", "UNO")
 end
 
 function Uno:SendCatch(targetName)
     if not self.view.active or not self.view.host then return end
-    ns.Comm:SendWhisper(self.view.host, "UNO", "CATCH|" .. targetName)
+    ns.Comm:SendGroup("UNO", "CATCH|" .. targetName)
 end
 
 function Uno:SendSwap(targetName)
     if not self.view.active or not self.view.host then return end
-    ns.Comm:SendWhisper(self.view.host, "UNO", "SWAP|" .. targetName)
+    ns.Comm:SendGroup("UNO", "SWAP|" .. targetName)
 end
 
 -- ============================================================================
 -- Network Message Dispatcher
 -- ============================================================================
+
+local function ApplyHandCsv(handStr)
+    if not handStr or handStr == "" then
+        Uno.view.myHand = {}
+    else
+        Uno.view.myHand = ns:Split(handStr, ",")
+    end
+    local colorOrder = { R = 1, Y = 2, G = 3, B = 4, W = 5 }
+    table.sort(Uno.view.myHand, function(a, b)
+        local ca, va = Uno.ParseCard(a)
+        local cb, vb = Uno.ParseCard(b)
+        if colorOrder[ca] ~= colorOrder[cb] then
+            return (colorOrder[ca] or 9) < (colorOrder[cb] or 9)
+        end
+        return (va or "") < (vb or "")
+    end)
+    if ns.UnoUI and ns.UnoUI.Refresh then
+        ns.UnoUI:Refresh()
+    end
+end
 
 local function OnUnoMessage(sender, body)
     local parts = ns:Split(body, "|")
@@ -795,7 +821,7 @@ local function OnUnoMessage(sender, body)
     if not subType then return end
 
     if subType == "STATE" then
-        if not Uno.view.active or sender ~= Uno.view.host then
+        if not Uno.view.active or not ns:SamePlayer(sender, Uno.view.host) then
             return
         end
         Uno.view.topCard = parts[2]
@@ -832,27 +858,20 @@ local function OnUnoMessage(sender, body)
     end
 
     if subType == "HAND" then
-        if not Uno.view.active or sender ~= Uno.view.host then
+        if not Uno.view.active or not ns:SamePlayer(sender, Uno.view.host) then
             return
         end
-        local handStr = parts[2] or ""
-        if handStr == "" then
-            Uno.view.myHand = {}
-        else
-            Uno.view.myHand = ns:Split(handStr, ",")
+        ApplyHandCsv(parts[2] or "")
+        return
+    end
+
+    if subType == "THAND" then
+        if not Uno.view.active or not ns:SamePlayer(sender, Uno.view.host) then
+            return
         end
-        -- Sort hand neatly by color then value for readability
-        local colorOrder = { R = 1, Y = 2, G = 3, B = 4, W = 5 }
-        table.sort(Uno.view.myHand, function(a, b)
-            local ca, va = Uno.ParseCard(a)
-            local cb, vb = Uno.ParseCard(b)
-            if colorOrder[ca] ~= colorOrder[cb] then
-                return (colorOrder[ca] or 9) < (colorOrder[cb] or 9)
-            end
-            return (va or "") < (vb or "")
-        end)
-        if ns.UnoUI and ns.UnoUI.Refresh then
-            ns.UnoUI:Refresh()
+        local target = parts[2]
+        if target and ns:SamePlayer(target, ns:GetPlayerFullName()) then
+            ApplyHandCsv(parts[3] or "")
         end
         return
     end

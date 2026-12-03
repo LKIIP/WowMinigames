@@ -70,6 +70,21 @@ function ns:NormalizeName(name)
     return name
 end
 
+function ns:NameKey(name)
+    local norm = self:NormalizeName(name)
+    if not norm then
+        return ""
+    end
+    return norm:lower():gsub("[%s%-]+", "")
+end
+
+function ns:SamePlayer(a, b)
+    if not a or not b then
+        return false
+    end
+    return self:NameKey(a) == self:NameKey(b)
+end
+
 function ns:ShortName(fullName)
     if not fullName then
         return ""
