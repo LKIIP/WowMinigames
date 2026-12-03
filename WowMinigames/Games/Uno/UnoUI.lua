@@ -940,7 +940,7 @@ function UnoUI:Refresh()
     local v = ns.Uno.view
     local me = ns:GetPlayerFullName()
     local currentPlayer = v.players[v.turnIndex] and v.players[v.turnIndex].name or nil
-    local isMyTurn = (currentPlayer == me) and (not v.winner) and (not v.awaitingSwap)
+    local isMyTurn = ns:SamePlayer(currentPlayer, me) and (not v.winner) and (not v.awaitingSwap)
 
     dirText:SetText(v.direction == 1 and "|cff88ff88>> Clockwise >>|r" or "|cffffaa44<< Counter-Clockwise <<|r")
     local dirFlipped = (prevDirection ~= nil and prevDirection ~= v.direction)
@@ -978,7 +978,7 @@ function UnoUI:Refresh()
     -- Render Opponents
     local opponents = {}
     for _, p in ipairs(v.players) do
-        if p.name ~= me then
+        if not ns:SamePlayer(p.name, me) then
             table.insert(opponents, p)
         end
     end
@@ -997,7 +997,7 @@ function UnoUI:Refresh()
             seat.nameText:SetText(ns:ShortName(opp.name))
             seat.countText:SetText(opp.count .. (opp.count == 1 and " card" or " cards"))
 
-            if opp.name == currentPlayer and not v.winner then
+            if ns:SamePlayer(opp.name, currentPlayer) and not v.winner then
                 seat:SetBackdropBorderColor(1, 0.85, 0.15, 1)
                 seat:SetBackdropColor(0.24, 0.19, 0.06, 0.94)
             else
@@ -1079,7 +1079,7 @@ function UnoUI:Refresh()
     local myCount = #v.myHand
     local meEntry
     for _, p in ipairs(v.players) do
-        if p.name == me then
+        if ns:SamePlayer(p.name, me) then
             meEntry = p
             break
         end
@@ -1105,7 +1105,7 @@ function UnoUI:Refresh()
     -- Status banners
     if v.winner then
         turnBanner:SetText("|cffffd100" .. ns:ShortName(v.winner) .. " WINS!|r")
-    elseif v.awaitingSwap == me then
+    elseif ns:SamePlayer(v.awaitingSwap, me) then
         turnBanner:SetText("|cff00ffffChoose a player to swap hands with!|r")
     elseif v.awaitingSwap then
         turnBanner:SetText(ns:ShortName(v.awaitingSwap) .. " is choosing a hand to swap...")
@@ -1205,7 +1205,7 @@ function UnoUI:Refresh()
     end
 
     -- 7-Swap Overlay
-    if v.awaitingSwap == me and not v.winner then
+    if ns:SamePlayer(v.awaitingSwap, me) and not v.winner then
         swapOverlay:Show()
         for i = 1, 4 do
             local sb = swapButtons[i]

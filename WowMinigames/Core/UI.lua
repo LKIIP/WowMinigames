@@ -408,10 +408,10 @@ function UI:RefreshHub()
         local row = seatRows[i]
         local pName = s.players[i]
         if pName then
-            local tag = (pName == s.host) and " |cffffd100[Host]|r" or ""
+            local tag = ns:SamePlayer(pName, s.host) and " |cffffd100[Host]|r" or ""
             row.text:SetText(i .. ". " .. ns:ShortName(pName) .. tag)
             row:SetBackdropColor(0.14, 0.22, 0.30, 0.9)
-            if isHost and not s.inGame and pName ~= s.host then
+            if isHost and not s.inGame and not ns:SamePlayer(pName, s.host) then
                 row.kickBtn:Show()
                 row.kickBtn:SetScript("OnClick", function()
                     ns.Lobby:KickPlayer(pName)
