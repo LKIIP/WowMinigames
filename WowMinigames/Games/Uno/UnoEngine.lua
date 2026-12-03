@@ -521,8 +521,8 @@ function Uno:HostHandleAction(sender, subType, args)
 
     if subType == "CATCH" then
         if not s.rules.unoPenalty then return end
-        local target = ns:NormalizeName(args[1])
-        if target and target ~= sender and s.unoVulnerable[target] then
+        local _, target = self:HostFindPlayerIndex(args[1])
+        if target and not ns:SamePlayer(target, sender) and s.unoVulnerable[target] then
             s.unoVulnerable[target] = false
             s.unoCalled[target] = false
             self:HostDrawCards(target, 2)
@@ -534,9 +534,9 @@ function Uno:HostHandleAction(sender, subType, args)
     end
 
     if subType == "SWAP" then
-        if s.awaitingSwap ~= sender then return end
-        local target = ns:NormalizeName(args[1])
-        if not target or target == sender or not s.hands[target] then return end
+        if not ns:SamePlayer(s.awaitingSwap, sender) then return end
+        local _, target = self:HostFindPlayerIndex(args[1])
+        if not target or ns:SamePlayer(target, sender) or not s.hands[target] then return end
         s.hands[sender], s.hands[target] = s.hands[target], s.hands[sender]
         s.unoCalled[sender] = (#s.hands[sender] == 1)
         s.unoCalled[target] = (#s.hands[target] == 1)
