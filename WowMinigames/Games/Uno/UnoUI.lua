@@ -1084,13 +1084,15 @@ function UnoUI:Refresh()
             break
         end
     end
-    local shouldPulseUno = (not v.winner) and myCount > 0 and myCount <= 2 and not (meEntry and meEntry.unoCalled)
-    if not v.winner and myCount > 0 and myCount <= 2 then
+    local alreadyCalledUno = meEntry and meEntry.unoCalled
+    local canCallUno = (not v.winner) and (not alreadyCalledUno) and (myCount == 1 or (myCount == 2 and isMyTurn))
+    local shouldPulseUno = (not v.winner) and (not alreadyCalledUno) and (myCount == 1)
+    if canCallUno then
         unoBtn:Enable()
-        unoBtn:SetText("|cffffd100UNO!|r")
+        unoBtn:SetText(myCount == 1 and "|cffffd100UNO!|r" or "Pre-UNO")
     else
         unoBtn:Disable()
-        unoBtn:SetText("UNO!")
+        unoBtn:SetText(alreadyCalledUno and "|cff55ff55UNO!|r" or "UNO!")
     end
     if shouldPulseUno then
         unoGlow:Show()
